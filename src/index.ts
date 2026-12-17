@@ -35,9 +35,12 @@ export {
   getCalendarCells,
   calculateMonthEventPositions,
   getMonthCellEvents,
+  groupMonthEventsByDay,
+  localDayKey,
   rotateWeekdays,
   leadingDays,
 } from '@/calendar/helpers'
+export type { MonthCellEvent } from '@/calendar/helpers'
 
 // Types & Interfaces
 export type {
@@ -56,6 +59,9 @@ export {
   CALENDAR_CUSTOMIZATION_KEY,
   useCalendarCustomization,
   useWeekStartsOn,
+  CALENDAR_SELECTED_EVENT_ID_KEY,
+  useSelectedEventId,
+  useIsEventSelected,
   isLegacyColor,
   LEGACY_EVENT_COLORS,
   DEFAULT_CUSTOMIZATION,

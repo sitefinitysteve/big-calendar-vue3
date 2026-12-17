@@ -1,66 +1,74 @@
 import { computed, type Ref } from 'vue'
 import { parseISO, isSameDay, startOfWeek, endOfWeek } from 'date-fns'
 import { useCalendarStore } from '@/stores/calendar'
+import type { IEvent } from '@/calendar/interfaces'
 import type { TCalendarView, TWeekStartsOn } from '@/calendar/types'
+
+/** Inclusive [start, end] of the range `view` shows around `selectedDate`. */
+function viewRange(view: TCalendarView, selectedDate: Date, weekStartsOn: TWeekStartsOn): [number, number] | null {
+  const y = selectedDate.getFullYear()
+  const m = selectedDate.getMonth()
+  const d = selectedDate.getDate()
+
+  switch (view) {
+    case 'year':
+      return [new Date(y, 0, 1).getTime(), new Date(y, 11, 31, 23, 59, 59, 999).getTime()]
+    case 'month':
+    case 'agenda':
+      return [new Date(y, m, 1).getTime(), new Date(y, m + 1, 0, 23, 59, 59, 999).getTime()]
+    case 'week':
+      return [
+        startOfWeek(selectedDate, { weekStartsOn }).getTime(),
+        endOfWeek(selectedDate, { weekStartsOn }).getTime(),
+      ]
+    case 'day':
+      return [new Date(y, m, d, 0, 0, 0).getTime(), new Date(y, m, d, 23, 59, 59).getTime()]
+    default:
+      return null
+  }
+}
 
 export function useFilteredEvents(view: Ref<TCalendarView>, weekStartsOn?: Ref<TWeekStartsOn>) {
   const store = useCalendarStore()
 
-  const filteredEvents = computed(() => {
-    const selectedDate = store.selectedDate
+  // One pass: parse each event once, then range-check and split it.
+  const partitioned = computed(() => {
+    const filtered: IEvent[] = []
+    const single: IEvent[] = []
+    const multi: IEvent[] = []
+
+    const range = viewRange(view.value, store.selectedDate, weekStartsOn?.value ?? 0)
+    if (!range) return { filtered, single, multi }
+    const [rangeStart, rangeEnd] = range
     const selectedUserId = store.selectedUserId
-    const events = store.events
+    const allUsers = selectedUserId === 'all'
 
-    return events.filter(event => {
-      const eventStartDate = parseISO(event.startDate)
-      const eventEndDate = parseISO(event.endDate)
+    for (const event of store.events) {
+      if (!allUsers && event.user.id !== selectedUserId) continue
 
-      const isUserMatch = selectedUserId === 'all' || event.user.id === selectedUserId
+      const start = parseISO(event.startDate)
+      const end = parseISO(event.endDate)
+      // NaN fails both comparisons, as the old Date comparisons did.
+      if (!(start.getTime() <= rangeEnd && end.getTime() >= rangeStart)) continue
 
-      if (view.value === 'year') {
-        const yearStart = new Date(selectedDate.getFullYear(), 0, 1)
-        const yearEnd = new Date(selectedDate.getFullYear(), 11, 31, 23, 59, 59, 999)
-        return eventStartDate <= yearEnd && eventEndDate >= yearStart && isUserMatch
-      }
+      filtered.push(event)
+      if (isSameDay(start, end) && !event.isAllDay) single.push(event)
+      else multi.push(event)
+    }
 
-      if (view.value === 'month' || view.value === 'agenda') {
-        const monthStart = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1)
-        const monthEnd = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0, 23, 59, 59, 999)
-        return eventStartDate <= monthEnd && eventEndDate >= monthStart && isUserMatch
-      }
-
-      if (view.value === 'week') {
-        const options = { weekStartsOn: weekStartsOn?.value ?? 0 }
-        const weekStart = startOfWeek(selectedDate, options)
-        const weekEnd = endOfWeek(selectedDate, options)
-        return eventStartDate <= weekEnd && eventEndDate >= weekStart && isUserMatch
-      }
-
-      if (view.value === 'day') {
-        const dayStart = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate(), 0, 0, 0)
-        const dayEnd = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate(), 23, 59, 59)
-        return eventStartDate <= dayEnd && eventEndDate >= dayStart && isUserMatch
-      }
-
-      return false
-    })
+    return { filtered, single, multi }
   })
 
-  const singleDayEvents = computed(() =>
-    filteredEvents.value.filter(event =>
-      isSameDay(parseISO(event.startDate), parseISO(event.endDate)) && !event.isAllDay
-    )
-  )
+  const filteredEvents = computed(() => partitioned.value.filtered)
+  const singleDayEvents = computed(() => partitioned.value.single)
+  const multiDayEvents = computed(() => partitioned.value.multi)
 
-  const multiDayEvents = computed(() =>
-    filteredEvents.value.filter(event =>
-      !isSameDay(parseISO(event.startDate), parseISO(event.endDate)) || !!event.isAllDay
-    )
-  )
-
-  // For year view: only use start dates as indicators
-  const eventStartDates = computed(() =>
-    filteredEvents.value.map(event => ({ ...event, endDate: event.startDate }))
+  // For year view: only use start dates as indicators. Other views never read
+  // it, so skip the copies there.
+  const eventStartDates = computed<IEvent[]>(() =>
+    view.value === 'year'
+      ? filteredEvents.value.map(event => ({ ...event, endDate: event.startDate }))
+      : [],
   )
 
   return { filteredEvents, singleDayEvents, multiDayEvents, eventStartDates }

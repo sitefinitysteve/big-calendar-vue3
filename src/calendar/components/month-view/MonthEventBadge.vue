@@ -8,7 +8,7 @@ import type { IEvent } from '@/calendar/interfaces'
 import type { TLegacyEventColor } from '@/calendar/types'
 import { useCalendarLabels, useDateLocale } from '@/calendar/labels'
 import { formatTime } from '@/calendar/date-format'
-import { isLegacyColor, useCalendarCustomization, type TEventRenderView } from '@/calendar/customization'
+import { isLegacyColor, useCalendarCustomization, useIsEventSelected, type TEventRenderView } from '@/calendar/customization'
 
 const labels = useCalendarLabels()
 const dateLocale = useDateLocale()
@@ -67,29 +67,30 @@ const eventBadgeVariants = cva(
   }
 )
 
-function getPosition(): 'first' | 'middle' | 'last' | 'none' {
+// Parse the event's dates once; position, visibility and the time label
+// all read from here.
+const range = computed(() => {
+  const start = parseISO(props.event.startDate)
+  return { start, itemStart: startOfDay(start), itemEnd: endOfDay(parseISO(props.event.endDate)) }
+})
+
+const badgePosition = computed<'first' | 'middle' | 'last' | 'none'>(() => {
   if (props.position) return props.position
-
-  const itemStart = startOfDay(parseISO(props.event.startDate))
-  const itemEnd = endOfDay(parseISO(props.event.endDate))
-
+  const { itemStart, itemEnd } = range.value
   if (props.eventCurrentDay && props.eventTotalDays) return 'none'
   if (isSameDay(itemStart, itemEnd)) return 'none'
   if (isSameDay(props.cellDate, itemStart)) return 'first'
   if (isSameDay(props.cellDate, itemEnd)) return 'last'
   return 'middle'
-}
+})
 
-function isVisible(): boolean {
-  const itemStart = startOfDay(parseISO(props.event.startDate))
-  const itemEnd = endOfDay(parseISO(props.event.endDate))
+const visible = computed(() => {
+  const { itemStart, itemEnd } = range.value
   return !(props.cellDate < itemStart || props.cellDate > itemEnd)
-}
+})
 
 const legacy = computed(() => isLegacyColor(props.event.color))
-const selected = computed(
-  () => customization.value.selectedEventId != null && customization.value.selectedEventId === props.event.id,
-)
+const selected = useIsEventSelected(() => props.event.id)
 const legacyColor = computed(() => {
   if (!legacy.value) return undefined
   const base = props.event.color as TLegacyEventColor
@@ -100,7 +101,7 @@ const badgeClasses = computed(() =>
   cn(
     eventBadgeVariants({
       color: legacyColor.value,
-      multiDayPosition: getPosition(),
+      multiDayPosition: badgePosition.value,
     }),
     !legacy.value && 'bc-event-custom-color',
     customization.value.classNames?.eventBlock,
@@ -129,7 +130,7 @@ function handleKeyDown(e: KeyboardEvent) {
 
 <template>
   <div
-    v-if="isVisible()"
+    v-if="visible"
     role="button"
     tabindex="0"
     :data-event-id="event.id"
@@ -144,7 +145,7 @@ function handleKeyDown(e: KeyboardEvent) {
     <template v-else>
     <div class="flex items-center gap-1.5 truncate">
       <svg
-        v-if="!['middle', 'last'].includes(getPosition()) && ['mixed', 'dot'].includes(store.badgeVariant)"
+        v-if="!['middle', 'last'].includes(badgePosition) && ['mixed', 'dot'].includes(store.badgeVariant)"
         width="8"
         height="8"
         viewBox="0 0 8 8"
@@ -153,7 +154,7 @@ function handleKeyDown(e: KeyboardEvent) {
         <circle cx="4" cy="4" r="4" />
       </svg>
 
-      <p v-if="['first', 'none'].includes(getPosition())" class="flex-1 truncate font-semibold">
+      <p v-if="['first', 'none'].includes(badgePosition)" class="flex-1 truncate font-semibold">
         <span v-if="eventCurrentDay" class="text-xs">
           {{ labels.dayOfTotal(eventCurrentDay, eventTotalDays!) }} &bull;&nbsp;
         </span>
@@ -161,8 +162,8 @@ function handleKeyDown(e: KeyboardEvent) {
       </p>
     </div>
 
-      <span v-if="['first', 'none'].includes(getPosition()) && !event.isAllDay">
-        {{ formatTime(new Date(event.startDate), dateLocale) }}
+      <span v-if="['first', 'none'].includes(badgePosition) && !event.isAllDay">
+        {{ formatTime(range.start, dateLocale) }}
       </span>
     </template>
   </div>

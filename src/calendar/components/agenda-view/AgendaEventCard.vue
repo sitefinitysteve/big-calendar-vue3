@@ -9,7 +9,7 @@ import type { IEvent } from '@/calendar/interfaces'
 import type { TLegacyEventColor } from '@/calendar/types'
 import { useCalendarLabels, useDateLocale } from '@/calendar/labels'
 import { formatTime } from '@/calendar/date-format'
-import { isLegacyColor, useCalendarCustomization } from '@/calendar/customization'
+import { isLegacyColor, useCalendarCustomization, useIsEventSelected } from '@/calendar/customization'
 
 const labels = useCalendarLabels()
 const dateLocale = useDateLocale()
@@ -58,9 +58,7 @@ const renderer = computed(
   () => customization.value.renderAgendaEvent ?? customization.value.renderEvent,
 )
 const legacy = computed(() => isLegacyColor(props.event.color))
-const selected = computed(
-  () => customization.value.selectedEventId != null && customization.value.selectedEventId === props.event.id,
-)
+const selected = useIsEventSelected(() => props.event.id)
 
 const colorVariant = computed(() => {
   if (!legacy.value) return undefined

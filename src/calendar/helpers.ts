@@ -15,7 +15,6 @@ import {
   format,
   parseISO,
   differenceInMinutes,
-  eachDayOfInterval,
   startOfDay,
   differenceInDays,
   endOfYear,
@@ -214,57 +213,153 @@ export function getCalendarCells(selectedDate: Date, weekStartsOn: TWeekStartsOn
 }
 
 export function calculateMonthEventPositions(multiDayEvents: IEvent[], singleDayEvents: IEvent[], selectedDate: Date, maxVisible = 3) {
-  const monthStart = startOfMonth(selectedDate)
-  const monthEnd = endOfMonth(selectedDate)
+  const year = selectedDate.getFullYear()
+  const month = selectedDate.getMonth()
+  const monthStart = new Date(year, month, 1)
+  const monthEnd = new Date(year, month + 1, 0, 23, 59, 59, 999)
+  const monthStartMs = monthStart.getTime()
+  const monthEndMs = monthEnd.getTime()
+  const daysInMonth = monthEnd.getDate()
 
   const eventPositions: { [key: string]: number } = {}
-  const occupiedPositions: { [key: string]: boolean[] } = {}
+  // occupied[day][slot], day 0 = the 1st of the month.
+  const occupied: boolean[][] = Array.from({ length: daysInMonth }, () => new Array<boolean>(maxVisible).fill(false))
 
-  eachDayOfInterval({ start: monthStart, end: monthEnd }).forEach(day => {
-    occupiedPositions[day.toISOString()] = Array.from({ length: maxVisible }, () => false)
-  })
+  // Parse each event once; the sort comparators below only read numbers.
+  const parse = (event: IEvent) => {
+    const start = parseISO(event.startDate)
+    const end = parseISO(event.endDate)
+    return { event, start, end, startMs: start.getTime(), duration: differenceInDays(end, start) }
+  }
+  const multi = multiDayEvents.map(parse).sort((a, b) => b.duration - a.duration || a.startMs - b.startMs)
+  const single = singleDayEvents.map(parse).sort((a, b) => a.startMs - b.startMs)
 
-  const sortedEvents = [
-    ...multiDayEvents.sort((a, b) => {
-      const aDuration = differenceInDays(parseISO(a.endDate), parseISO(a.startDate))
-      const bDuration = differenceInDays(parseISO(b.endDate), parseISO(b.startDate))
-      return bDuration - aDuration || parseISO(a.startDate).getTime() - parseISO(b.startDate).getTime()
-    }),
-    ...singleDayEvents.sort((a, b) => parseISO(a.startDate).getTime() - parseISO(b.startDate).getTime()),
-  ]
+  for (const { event, start, end, startMs } of [...multi, ...single]) {
+    const endMs = end.getTime()
 
-  sortedEvents.forEach(event => {
-    const eventStart = parseISO(event.startDate)
-    const eventEnd = parseISO(event.endDate)
-    const eventDays = eachDayOfInterval({
-      start: eventStart < monthStart ? monthStart : eventStart,
-      end: eventEnd > monthEnd ? monthEnd : eventEnd,
-    })
+    // Matches the old `eachDayOfInterval([]).every(...)` result: an invalid
+    // date yields no days, so the first slot is taken without occupying any.
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      if (maxVisible > 0) eventPositions[event.id] = 0
+      continue
+    }
+
+    const clampedStart = startMs < monthStartMs ? monthStart : start
+    const clampedEnd = endMs > monthEndMs ? monthEnd : end
+    // Any day outside the month has no slots, so the event can't be placed.
+    if (clampedStart.getTime() > monthEndMs || clampedEnd.getTime() < monthStartMs) continue
+
+    // A reversed range still covers the days between its ends, as
+    // `eachDayOfInterval` treated it.
+    const a = clampedStart.getDate() - 1
+    const b = clampedEnd.getDate() - 1
+    const first = Math.min(a, b)
+    const last = Math.max(a, b)
 
     let position = -1
-
-    for (let i = 0; i < maxVisible; i++) {
-      if (
-        eventDays.every(day => {
-          const dayPositions = occupiedPositions[startOfDay(day).toISOString()]
-          return dayPositions && !dayPositions[i]
-        })
-      ) {
-        position = i
-        break
+    for (let slot = 0; slot < maxVisible && position === -1; slot++) {
+      let free = true
+      for (let day = first; day <= last; day++) {
+        if (occupied[day]![slot]) {
+          free = false
+          break
+        }
       }
+      if (free) position = slot
     }
 
     if (position !== -1) {
-      eventDays.forEach(day => {
-        const dayKey = startOfDay(day).toISOString()
-        occupiedPositions[dayKey]![position] = true
-      })
+      for (let day = first; day <= last; day++) occupied[day]![position] = true
       eventPositions[event.id] = position
     }
-  })
+  }
 
   return eventPositions
+}
+
+/** An event as one month-view day cell renders it. */
+export type MonthCellEvent = IEvent & { position: number; isMultiDay: boolean }
+
+/** Cheap local-date key; only compared against other `localDayKey`s. */
+export function localDayKey(date: Date): string {
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+}
+
+function compareMonthCellEvents(a: MonthCellEvent, b: MonthCellEvent) {
+  if (a.isMultiDay && !b.isMultiDay) return -1
+  if (!a.isMultiDay && b.isMultiDay) return 1
+  return a.position - b.position
+}
+
+/**
+ * Buckets `events` into the month grid's day cells in one pass. Returns a map
+ * keyed by `localDayKey(cell.date)` holding what `getMonthCellEvents` would
+ * return for that cell (same membership and order). Cells with no events have
+ * no entry.
+ */
+export function groupMonthEventsByDay(
+  cells: ICalendarCell[],
+  events: IEvent[],
+  eventPositions: Record<string, number>,
+): Map<string, MonthCellEvent[]> {
+  const buckets = new Map<string, MonthCellEvent[]>()
+  if (cells.length === 0) return buckets
+
+  const cellKeys = new Set<string>()
+  for (const cell of cells) cellKeys.add(localDayKey(cell.date))
+  const gridStart = startOfDay(cells[0]!.date)
+  const gridEnd = startOfDay(cells[cells.length - 1]!.date)
+
+  const add = (key: string, item: MonthCellEvent) => {
+    if (!cellKeys.has(key)) return
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(item)
+    else buckets.set(key, [item])
+  }
+
+  for (const event of events) {
+    const start = parseISO(event.startDate)
+    const end = parseISO(event.endDate)
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue
+
+    const startKey = localDayKey(start)
+    const endKey = localDayKey(end)
+    const sameDay = startKey === endKey
+    const item: MonthCellEvent = {
+      ...event,
+      position: eventPositions[event.id] ?? -1,
+      isMultiDay: !sameDay || !!event.isAllDay,
+    }
+
+    if (sameDay) {
+      add(startKey, item)
+      continue
+    }
+
+    const firstDay = startOfDay(start)
+    const lastDay = startOfDay(end)
+    if (firstDay > lastDay) {
+      // End before start: the old per-cell check matched both endpoint days.
+      add(startKey, item)
+      add(endKey, item)
+      continue
+    }
+
+    const from = firstDay < gridStart ? gridStart : firstDay
+    const to = lastDay > gridEnd ? gridEnd : lastDay
+    for (
+      let day = from;
+      day <= to;
+      day = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+    ) {
+      add(localDayKey(day), item)
+    }
+  }
+
+  for (const bucket of buckets.values()) {
+    if (bucket.length > 1) bucket.sort(compareMonthCellEvents)
+  }
+  return buckets
 }
 
 export function getMonthCellEvents(date: Date, events: IEvent[], eventPositions: Record<string, number>) {

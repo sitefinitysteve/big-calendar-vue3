@@ -1,4 +1,4 @@
-import type { ComputedRef, InjectionKey, Slot } from 'vue'
+import type { ComputedRef, InjectionKey, Ref, Slot } from 'vue'
 import { computed, inject } from 'vue'
 import type { IEvent } from '@/calendar/interfaces'
 import type { TBadgeVariant, TLegacyEventColor, TWeekStartsOn } from '@/calendar/types'
@@ -98,4 +98,30 @@ export function useCalendarCustomization(): ComputedRef<ICalendarCustomization> 
 export function useWeekStartsOn(): ComputedRef<TWeekStartsOn> {
   const customization = useCalendarCustomization()
   return computed(() => customization.value.weekStartsOn ?? 0)
+}
+
+/**
+ * The selected event id on its own channel. `<BigCalendar>` provides it apart
+ * from the customization object so a selection change re-renders only the two
+ * chips whose `selected` flips, not every consumer of the customization.
+ */
+export const CALENDAR_SELECTED_EVENT_ID_KEY: InjectionKey<Readonly<Ref<number | null | undefined>>> =
+  Symbol('calendar-selected-event-id')
+
+/**
+ * The nearest `<BigCalendar>`'s `selectedEventId`. Falls back to the
+ * customization object's value when only `CALENDAR_CUSTOMIZATION_KEY` was
+ * provided (e.g. a host providing its own customization).
+ */
+export function useSelectedEventId(): Readonly<Ref<number | null | undefined>> {
+  const injected = inject(CALENDAR_SELECTED_EVENT_ID_KEY, null)
+  if (injected) return injected
+  const customization = useCalendarCustomization()
+  return computed(() => customization.value.selectedEventId)
+}
+
+/** `true` while `id` is the selected event; flips for only the two affected chips. */
+export function useIsEventSelected(id: () => number): ComputedRef<boolean> {
+  const selectedEventId = useSelectedEventId()
+  return computed(() => selectedEventId.value != null && selectedEventId.value === id())
 }

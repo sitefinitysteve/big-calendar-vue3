@@ -5,6 +5,49 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-17
+
+Performance release for large datasets (1,000+ events across months, 200+ in one month). No prop,
+event or slot changes and no change to what the calendar renders; every existing export keeps its
+signature. A few small helpers are newly exported.
+
+### Changed: performance
+
+- **One-pass event filtering.** `useFilteredEvents` now works out the view range once per
+  recompute, parses each event's dates once, and splits events into filtered, single-day and
+  multi-day in a single loop. Before, it ran three separate `.filter()` passes that each called
+  `parseISO` again.
+- **Month cells get only their own events.** The month view now sorts events into day cells in
+  one O(events) pass. Before, each of the 35 to 42 cells scanned and parsed the whole month
+  (O(cells × events)). Each cell also looks up its event slots once instead of calling `find`
+  in the template loop, and computes its date key and `startOfDay` once.
+- **Faster slot positioning.** `calculateMonthEventPositions` parses dates once before sorting
+  (no `parseISO` inside comparators) and tracks taken slots in a `boolean[day][slot]` grid
+  instead of `eachDayOfInterval` plus ISO-string lookups.
+- **Selecting an event re-renders two chips, not the calendar.** `selectedEventId` used to sit
+  in the shared customization object, so every selection change re-rendered every day cell and
+  event chip. Now only the previously-selected and newly-selected chips update.
+  `useCalendarCustomization().value.selectedEventId` still returns the live value.
+- `MonthEventBadge` parses its start and end dates once per render.
+
+### Added
+
+- `groupMonthEventsByDay(cells, events, eventPositions)` returns a `Map` of each cell's events,
+  matching what `getMonthCellEvents` gives per cell. `localDayKey(date)` builds its keys.
+  `MonthCellEvent` type.
+- `useSelectedEventId()`, `useIsEventSelected(() => id)` and `CALENDAR_SELECTED_EVENT_ID_KEY`
+  read the selection without depending on the whole customization object.
+
+### Behavior notes
+
+- `calculateMonthEventPositions` no longer sorts the arrays you pass it in place.
+- `useFilteredEvents().eventStartDates` is now `[]` outside year view (only the year view ever
+  read it).
+- The month badge's time label now parses the start date with `parseISO` instead of
+  `new Date()`. These only differ for a timed event stored as a date-only string such as
+  `2025-01-15`: `new Date` read it as UTC midnight (the evening before, in timezones west of
+  UTC), `parseISO` reads it as local midnight.
+
 ## [1.4.1] - 2026-11-13
 
 Dependency refresh. No API changes and no change to what the calendar renders; the published

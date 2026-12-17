@@ -5,7 +5,7 @@ import { useCalendarStore } from '@/stores/calendar'
 import EventBullet from '@/calendar/components/month-view/EventBullet.vue'
 import MonthEventBadge from '@/calendar/components/month-view/MonthEventBadge.vue'
 import { cn } from '@/lib/utils'
-import { getMonthCellEvents } from '@/calendar/helpers'
+import type { MonthCellEvent } from '@/calendar/helpers'
 import type { ICalendarCell, IEvent } from '@/calendar/interfaces'
 import { useCalendarLabels } from '@/calendar/labels'
 import { useCalendarCustomization, useWeekStartsOn } from '@/calendar/customization'
@@ -16,8 +16,8 @@ const weekStartsOn = useWeekStartsOn()
 
 const props = defineProps<{
   cell: ICalendarCell
-  events: IEvent[]
-  eventPositions: Record<string, number>
+  /** This cell's events, already sorted (see `groupMonthEventsByDay`). */
+  cellEvents: MonthCellEvent[]
 }>()
 
 const emit = defineEmits<{
@@ -35,11 +35,20 @@ const maxEventsPerDayCell = computed(() => customization.value.maxEventsPerDayCe
 const isDefaultMax = computed(() => maxEventsPerDayCell.value === DEFAULT_MAX_VISIBLE_EVENTS)
 const positions = computed(() => Array.from({ length: maxEventsPerDayCell.value }, (_, i) => i))
 
-const cellEvents = computed(() =>
-  getMonthCellEvents(props.cell.date, props.events, props.eventPositions)
-)
+const hiddenCount = computed(() => props.cellEvents.length - maxEventsPerDayCell.value)
 
-const hiddenCount = computed(() => cellEvents.value.length - maxEventsPerDayCell.value)
+const dateKey = computed(() => format(props.cell.date, 'yyyy-MM-dd'))
+const cellDay = computed(() => startOfDay(props.cell.date))
+
+/** `slotEvents[i]` is the first event at position `i`, as `find` used to return. */
+const slotEvents = computed(() => {
+  const result: (MonthCellEvent | undefined)[] = new Array(maxEventsPerDayCell.value)
+  for (const event of props.cellEvents) {
+    const p = event.position
+    if (p >= 0 && p < result.length && result[p] === undefined) result[p] = event
+  }
+  return result
+})
 
 const isFirstColumn = computed(() => props.cell.date.getDay() === weekStartsOn.value)
 
@@ -74,17 +83,13 @@ const listStyle = computed(() =>
 
 const onShowMore = computed(() => customization.value.onShowMore)
 
-function eventAt(position: number) {
-  return cellEvents.value.find(e => e.position === position)
-}
-
 function handleClick() {
   store.setSelectedDate(props.cell.date)
   emit('selectDay', props.cell.date)
 }
 
 function handleShowMore() {
-  onShowMore.value?.(format(props.cell.date, 'yyyy-MM-dd'))
+  onShowMore.value?.(dateKey.value)
 }
 
 function handleBulletKeyDown(e: KeyboardEvent, event: IEvent) {
@@ -96,7 +101,7 @@ function handleBulletKeyDown(e: KeyboardEvent, event: IEvent) {
 </script>
 
 <template>
-  <div :data-date="format(cell.date, 'yyyy-MM-dd')" :class="cellClasses">
+  <div :data-date="dateKey" :class="cellClasses">
     <button
       :class="cn(
         'flex size-6 translate-x-1 items-center justify-center rounded-full text-xs font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring lg:px-2',
@@ -110,7 +115,7 @@ function handleBulletKeyDown(e: KeyboardEvent, event: IEvent) {
 
     <div :class="listClasses" :style="listStyle">
       <div v-for="position in positions" :key="position" class="lg:flex-1">
-        <template v-if="eventAt(position)">
+        <template v-if="slotEvents[position]">
           <!--
             Below `lg` the bullet is the ONLY chip rendered, so it carries the
             same button wiring the badge has or the event is unreachable.
@@ -118,18 +123,18 @@ function handleBulletKeyDown(e: KeyboardEvent, event: IEvent) {
           <div
             role="button"
             tabindex="0"
-            :data-event-id="eventAt(position)!.id"
+            :data-event-id="slotEvents[position]!.id"
             data-event-bullet=""
             class="lg:hidden"
-            @click="emit('openDetails', eventAt(position)!)"
-            @keydown="handleBulletKeyDown($event, eventAt(position)!)"
+            @click="emit('openDetails', slotEvents[position]!)"
+            @keydown="handleBulletKeyDown($event, slotEvents[position]!)"
           >
-            <EventBullet :color="eventAt(position)!.color" />
+            <EventBullet :color="slotEvents[position]!.color" />
           </div>
           <MonthEventBadge
             class="hidden lg:flex"
-            :event="eventAt(position)!"
-            :cell-date="startOfDay(cell.date)"
+            :event="slotEvents[position]!"
+            :cell-date="cellDay"
             @open-details="emit('openDetails', $event)"
           />
         </template>

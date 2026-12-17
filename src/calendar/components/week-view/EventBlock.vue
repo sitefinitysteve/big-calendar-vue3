@@ -8,7 +8,7 @@ import type { IEvent } from '@/calendar/interfaces'
 import type { TLegacyEventColor } from '@/calendar/types'
 import { useDateLocale } from '@/calendar/labels'
 import { formatTime } from '@/calendar/date-format'
-import { isLegacyColor, useCalendarCustomization } from '@/calendar/customization'
+import { isLegacyColor, useCalendarCustomization, useIsEventSelected } from '@/calendar/customization'
 import type { TEventRenderView } from '@/calendar/customization'
 
 const props = withDefaults(defineProps<{
@@ -63,9 +63,7 @@ const heightInPixels = computed(
 )
 
 const legacy = computed(() => isLegacyColor(props.event.color))
-const selected = computed(
-  () => customization.value.selectedEventId != null && customization.value.selectedEventId === props.event.id,
-)
+const selected = useIsEventSelected(() => props.event.id)
 const renderer = computed(() => customization.value.renderEvent)
 const custom = computed(() => !!renderer.value)
 

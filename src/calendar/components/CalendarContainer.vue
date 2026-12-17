@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, getCurrentInstance, provide, ref, useSlots } from 'vue'
+import { computed, getCurrentInstance, provide, ref, toRef, useSlots } from 'vue'
 import { format } from 'date-fns'
 import { Pencil, Trash2 } from 'lucide-vue-next'
 import type { TCalendarView, TWeekStartsOn } from '@/calendar/types'
@@ -8,7 +8,7 @@ import type { Locale } from 'date-fns'
 import type { ICalendarLabels } from '@/calendar/labels'
 import { DEFAULT_LABELS, CALENDAR_LABELS_KEY, CALENDAR_FLAGS_KEY, CALENDAR_DATE_LOCALE_KEY } from '@/calendar/labels'
 import type { ICalendarClassNames, ICalendarCustomization } from '@/calendar/customization'
-import { CALENDAR_CUSTOMIZATION_KEY } from '@/calendar/customization'
+import { CALENDAR_CUSTOMIZATION_KEY, CALENDAR_SELECTED_EVENT_ID_KEY } from '@/calendar/customization'
 import { cn } from '@/lib/utils'
 import { useCalendarStore } from '@/stores/calendar'
 import { useFilteredEvents } from '@/calendar/composables/useFilteredEvents'
@@ -131,7 +131,12 @@ const customization = computed<ICalendarCustomization>(() => ({
   renderEvent: slots.event,
   renderMonthEvent: slots['month-event'],
   renderAgendaEvent: slots['agenda-event'],
-  selectedEventId: props.selectedEventId,
+  // A getter, so building this object doesn't track `selectedEventId`: a
+  // selection change would otherwise invalidate every customization reader
+  // (all day cells, all chips). Reading it still tracks the prop directly.
+  get selectedEventId() {
+    return props.selectedEventId
+  },
   hourHeight: props.hourHeight,
   height: props.height,
   autoHeight: props.autoHeight,
@@ -143,6 +148,7 @@ const customization = computed<ICalendarCustomization>(() => ({
   weekStartsOn: props.weekStartsOn,
 }))
 provide(CALENDAR_CUSTOMIZATION_KEY, customization)
+provide(CALENDAR_SELECTED_EVENT_ID_KEY, toRef(() => props.selectedEventId))
 
 // overflow-clip, not overflow-hidden: hidden makes the root a scroll container,
 // which stops the week header's `sticky top-0` from pinning to the page.
